@@ -235,7 +235,6 @@ return {
     -- 和 LazyVim 的 java / yaml 文件类型对齐；jproperties 是 nvim 0.12 给
     -- *.properties 的 filetype
     ft = { "java", "yaml", "jproperties" },
-    dependencies = { "mfussenegger/nvim-jdtls" },
     keys = {
       { "<leader>j", group = "java", mode = { "n", "v" } },
       { "<leader>js", "<cmd>SpringBoot<CR>", desc = "Spring symbols (beans/endpoints)" },
@@ -272,6 +271,9 @@ return {
   {
     "mfussenegger/nvim-jdtls",
     optional = true,
+    -- spring_boot.setup() 会尝试 require("jdtls")。禁止按模块名加载，
+    -- 让它在 YAML / properties 中使用自带的命令处理器，仅由 Java 的 ft 触发 jdtls。
+    module = false,
     -- spring 的 jdtls 扩展会经 workspace/executeClientCommand 发 _java.reloadBundles.command
     -- （vscode-java 用它重载扩展 bundle）。nvim-jdtls 对没注册的命令一律回 MethodNotFound，
     -- 于是每次启动 lsp.log 都多一行：

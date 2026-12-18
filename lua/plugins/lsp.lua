@@ -29,10 +29,11 @@ return {
     "neovim/nvim-lspconfig",
     opts = function(_, opts)
       opts.servers = opts.servers or {}
+      opts.servers.marksman = require("config.marksman")
 
       -- 彻底禁用原版 pyright
       opts.servers.pyright = {
-        mason = false,     -- 核心：阻止 mason-lspconfig 自动安装
+        mason = false, -- 核心：阻止 mason-lspconfig 自动安装
         autostart = false, -- 阻止自动启动
       }
 
