@@ -42,19 +42,25 @@ local MIN_JDTLS_JAVA = 25
 local MIN_BOOTLS_JAVA, MAX_BOOTLS_JAVA = 21, 21
 
 local java_major_cache = {}
-local function java_major(bin)
-  if java_major_cache[bin] ~= nil then
-    return java_major_cache[bin] or nil
+local function java_major(dir)
+  if java_major_cache[dir] ~= nil then
+    return java_major_cache[dir] or nil
   end
-  java_major_cache[bin] = false
+  java_major_cache[dir] = false
+  local bin = dir .. "/bin/java"
   if vim.fn.executable(bin) ~= 1 then
     return nil
   end
-  local out = vim.fn.system({ bin, "-version" })
-  local major = tonumber(out and out:match('version "(%d+)'))
-  if major then
-    java_major_cache[bin] = major
+
+  -- JDK 的 release 已包含版本；只有不带该文件的精简 JRE 才需要启动 JVM。
+  local ok, lines = pcall(vim.fn.readfile, dir .. "/release")
+  local version = ok and table.concat(lines, "\n"):match('JAVA_VERSION="([^"]+)"')
+  if not version then
+    version = vim.fn.system({ bin, "-version" }):match('version "([^"]+)"')
   end
+  -- Java 8 的版本形如 1.8.0_514，不能按 Java 1 处理。
+  local major = version and tonumber(version:match("^1%.(%d+)") or version:match("^(%d+)"))
+  java_major_cache[dir] = major or false
   return major
 end
 
@@ -81,7 +87,7 @@ local function pick_java(min_major, max_major)
   local best, best_major = nil, nil
   local fallback, fallback_major = nil, nil
   for _, dir in ipairs(candidates) do
-    local m = java_major(dir .. "/bin/java")
+    local m = java_major(dir)
     if m and m >= min_major then
       if m <= max_major then
         if not best_major or m < best_major then
@@ -132,17 +138,12 @@ end
 -- （那等于改构建，别顺手做）。
 local DEFAULT_JAVA = 17
 
+local runtimes_cache
+
 ---@return { name: string, path: string, default: boolean|nil }[]
 local function java_runtimes()
-  -- JDK 8 报的是 "javac 1.8.0_514"，老代码直接取第一段数字会得到 1，于是声明出
-  -- "JavaSE-1" 这种不存在的 execution environment，项目要的 JavaSE-1.8 依旧匹配不上。
-  local function javac_major(dir)
-    local raw = vim.fn.system({ dir .. "/bin/javac", "-version" }) or ""
-    local a, b = raw:match("(%d+)%.(%d+)")
-    if a == "1" and b then
-      return tonumber(b) -- 1.8.0_514 → 8
-    end
-    return tonumber(a or raw:match("(%d+)"))
+  if runtimes_cache then
+    return vim.deepcopy(runtimes_cache)
   end
 
   -- JDT 的 EE 名字：9 以上是 "JavaSE-17"，8 只能写 "JavaSE-1.8"（没有 "JavaSE-8"）
@@ -158,7 +159,7 @@ local function java_runtimes()
       and vim.fn.executable(dir .. "/bin/java") == 1
       and vim.fn.executable(dir .. "/bin/javac") == 1
     then
-      local major = javac_major(dir)
+      local major = java_major(dir)
       if major and not seen[major] then
         seen[major] = true
         table.insert(out, { name = ee_name(major), path = dir, default = major == DEFAULT_JAVA or nil })
@@ -174,7 +175,8 @@ local function java_runtimes()
   end, out)[1] then
     out[1].default = true
   end
-  return out
+  runtimes_cache = out
+  return vim.deepcopy(out)
 end
 
 -- ── 清理 jdtls 的 init_options.bundles ─────────────────────────────────────
@@ -186,19 +188,27 @@ end
 --   3. 同名同版本两份：com.microsoft.java.test.plugin 的 -0.43.1.jar 和 .jar
 -- 但同名**不同版本**要都留着：java-test 同时带 junit 5 和 6，junit6.runtime 只认 6.x，
 -- 砍掉 6.x 会让整条 junit 依赖链解析失败。所以去重键是 SymbolicName + Version。
+local bundle_ids = {}
 local function bundle_id(jar)
+  if bundle_ids[jar] ~= nil then
+    return bundle_ids[jar] or nil
+  end
   local ok, out = pcall(vim.fn.system, { "unzip", "-p", jar, "META-INF/MANIFEST.MF" })
-  if not ok or type(out) ~= "string" then
+  if not ok or vim.v.shell_error ~= 0 or type(out) ~= "string" then
     return nil
   end
   local name = out:match("Bundle%-SymbolicName:%s*([^%s;,]+)")
-  if not name then
-    return nil
-  end
-  return name .. "@" .. (out:match("Bundle%-Version:%s*([^%s;,]+)") or "0")
+  local id = name and name .. "@" .. (out:match("Bundle%-Version:%s*([^%s;,]+)") or "0")
+  bundle_ids[jar] = id or false
+  return id
 end
 
+-- LazyVim 每次 FileType=java 都会构造配置。同一组扩展只扫描一次，避免反复启动 unzip。
+local bundles_cache
 local function filter_bundles(bundles)
+  if bundles_cache and vim.deep_equal(bundles_cache.input, bundles) then
+    return vim.list_slice(bundles_cache.output)
+  end
   -- 没有 unzip 就读不到 MANIFEST，宁可原样传（jdtls 顶多打一行 bundle 警告）
   if vim.fn.executable("unzip") ~= 1 then
     return bundles
@@ -225,7 +235,8 @@ local function filter_bundles(bundles)
       table.insert(out, jar)
     end
   end
-  return out
+  bundles_cache = { input = vim.list_slice(bundles), output = out }
+  return vim.list_slice(out)
 end
 
 return {
@@ -239,28 +250,28 @@ return {
       { "<leader>j", group = "java", mode = { "n", "v" } },
       { "<leader>js", "<cmd>SpringBoot<CR>", desc = "Spring symbols (beans/endpoints)" },
     },
-    ---@type bootls.Config
-    opts = {
-      -- Boot LS 要一个 21+ 的 JVM，用 java_cmd 单独指定（见 MIN_BOOTLS_JAVA）。
-      -- 不要为此改全局 JAVA_HOME：那个值要留给 mvn / gradle / 测试 / 调试（见 java_runtimes）。
-      java_cmd = (function()
-        local dir = bootls_java_dir()
-        return dir and (dir .. "/bin/java") or nil
-      end)(),
-      -- 只在真·Spring Boot 项目里启动 LS。默认策略是「打开任意 .java / application*.yml
-      -- 就拉起一个 -Xmx1G 的 JVM」，普通 Java 库项目里纯浪费。判断会读 pom.xml /
-      -- build.gradle(.kts)，多模块聚合 pom 会往下找（最多 3 层、50 个构建文件，
-      -- 跳过 target/、build/）。
-      project_filter = function(root_dir)
-        return require("spring_boot.util").has_spring_boot_dependency(root_dir)
-      end,
-      -- 日志默认丢进 /dev/null。查 LS 起不来时指到文件 + log_level = "debug"，
-      -- 再看解析出来的 java / LS jar / jdtls 扩展 jar 路径。
-      -- 平时保持 "error"：Boot LS 内部 Spring AI 的 WARN（BeanPostProcessorChecker、
-      -- SyncMcpToolProvider「No tool methods found」）没有可操作价值，而它们都走 stderr，
-      -- 会被 nvim 一律记成 lsp.log 里的 [ERROR]，把真错误淹掉。
-      log_level = "error",
-    },
+    -- 解析插件列表时不探测 JVM，等 Spring Boot 插件实际加载后再选择。
+    opts = function()
+      local dir = bootls_java_dir()
+      ---@type bootls.Config
+      return {
+        -- 单独指定 Boot LS 的 JVM，不改变 mvn / gradle / 测试继承的 JAVA_HOME。
+        java_cmd = dir and (dir .. "/bin/java") or nil,
+        -- 只在真·Spring Boot 项目里启动 LS。默认策略是「打开任意 .java / application*.yml
+        -- 就拉起一个 -Xmx1G 的 JVM」，普通 Java 库项目里纯浪费。判断会读 pom.xml /
+        -- build.gradle(.kts)，多模块聚合 pom 会往下找（最多 3 层、50 个构建文件，
+        -- 跳过 target/、build/）。
+        project_filter = function(root_dir)
+          return require("spring_boot.util").has_spring_boot_dependency(root_dir)
+        end,
+        -- 日志默认丢进 /dev/null。查 LS 起不来时指到文件 + log_level = "debug"，
+        -- 再看解析出来的 java / LS jar / jdtls 扩展 jar 路径。
+        -- 平时保持 "error"：Boot LS 内部 Spring AI 的 WARN（BeanPostProcessorChecker、
+        -- SyncMcpToolProvider「No tool methods found」）没有可操作价值，而它们都走 stderr，
+        -- 会被 nvim 一律记成 lsp.log 里的 [ERROR]，把真错误淹掉。
+        log_level = "error",
+      }
+    end,
   },
 
   -- ── jdtls 的扩展 jar、JVM 与项目运行时 ───────────────────────────────────
@@ -274,17 +285,11 @@ return {
     -- spring_boot.setup() 会尝试 require("jdtls")。禁止按模块名加载，
     -- 让它在 YAML / properties 中使用自带的命令处理器，仅由 Java 的 ft 触发 jdtls。
     module = false,
-    -- spring 的 jdtls 扩展会经 workspace/executeClientCommand 发 _java.reloadBundles.command
-    -- （vscode-java 用它重载扩展 bundle）。nvim-jdtls 对没注册的命令一律回 MethodNotFound，
-    -- 于是每次启动 lsp.log 都多一行：
-    --   Command _java.reloadBundles.command not supported on client
-    -- bundle 在 initialize 时就已经传全了，这里回个空结果就够，纯降噪。
-    init = function()
-      vim.lsp.commands["_java.reloadBundles.command"] = function()
-        return vim.NIL
-      end
-    end,
     opts = function(_, opts)
+      -- 让 nvim-jdtls 在调试时按需查找 main，避免每次 LspAttach 都扫描项目，
+      -- 也避免调试扩展尚未就绪时调用 vscode.java.resolveMainClass。
+      opts.dap_main = false
+
       -- 测试键从 <leader>t* 搬到 <leader>jt*。
       -- extra 是用 which-key 的 wk.add 注册的，which-key 会真建出 buffer-local keymap，
       -- 所以得先 vim.keymap.del 再重建。extra 还把 <leader>t 的组标签改成了 "test"
@@ -360,13 +365,18 @@ return {
         if ok then
           config.init_options = config.init_options or {}
           -- vscode-spring-boot-tools 还没装好时这里返回空表，装完重启 nvim 即可
-          local bundles = config.init_options.bundles or {}
+          local bundles = vim.list_slice(config.init_options.bundles or {})
           for _, jar in ipairs(spring_boot.java_extensions()) do
             if not vim.tbl_contains(bundles, jar) then
               table.insert(bundles, jar)
             end
           end
           config.init_options.bundles = bundles
+        end
+        -- jdtls 请求增量扩展列表时，初始化已提供全部 bundle。返回空数组而非 JSON null。
+        config.commands = config.commands or {}
+        config.commands["_java.reloadBundles.command"] = function()
+          return {}
         end
         -- 声明本机 JDK 列表，项目按自己的 compile 级别匹配运行时（见 java_runtimes）
         config.settings = config.settings or {}
@@ -395,8 +405,7 @@ return {
   },
 
   -- ── mason：自动安装 Boot LS + 格式化器 ───────────────────────────────────
-  -- 用函数形式（而不是 ensure_installed = {...}）追加，避免盖掉 extra 和 lsp.lua
-  -- 里已经攒好的 ensure_installed 列表。
+  -- 追加到 LazyVim 已声明的工具列表。
   {
     "mason-org/mason.nvim",
     opts = function(_, opts)

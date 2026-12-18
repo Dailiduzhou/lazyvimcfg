@@ -1,22 +1,26 @@
 return {
   {
     "fahmiauliarahman/goctl.nvim",
-    -- 延迟加载：仅在打开 .api 文件时才启动该插件以提升启动速度
-    ft = { "goctl", "api" },
-    -- 在插件加载前，强制 Neovim 将 .api 扩展名识别为 api 类型
+    ft = "goctl",
     init = function()
-      vim.filetype.add({
-        extension = {
-          api = "api",
-        },
-      })
+      vim.filetype.add({ extension = { api = "goctl" } })
     end,
     opts = {
-      format_on_save = true,         -- 保存文件时自动使用 `goctl api format` 格式化
-      goctl_path = "goctl",          -- goctl 二进制文件的路径
-      enable_snippets = true,        -- 开启代码片段提示 (需配合 LuaSnip 使用)
-      enable_keymaps = true,         -- 开启默认的快捷键映射 (如 gd, gr 等)
-      remove_struct_keyword = true,  -- 格式化时自动移除类型定义中不必要的 `struct` 关键字
+      format_on_save = true,
+      -- 只使用 goctl 的格式化结果；插件的逐行正则会误改字符串和注释。
+      remove_struct_keyword = false,
+      enable_keymaps = true,
+      enable_snippets = false, -- 不加载 LuaSnip，下面由 blink 读取插件自带的 JSON。
     },
+  },
+  {
+    "saghen/blink.cmp",
+    optional = true,
+    opts = function(_, opts)
+      opts.sources.providers = vim.tbl_deep_extend("keep", opts.sources.providers or {}, { snippets = { opts = {} } })
+      local snippets = opts.sources.providers.snippets.opts
+      snippets.search_paths = snippets.search_paths or { vim.fn.stdpath("config") .. "/snippets" }
+      table.insert(snippets.search_paths, LazyVim.get_plugin_path("goctl.nvim", "snippets"))
+    end,
   },
 }

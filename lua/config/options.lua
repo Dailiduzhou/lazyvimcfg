@@ -2,13 +2,16 @@
 -- Default options that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/options.lua
 -- Add any additional options here
 
--- 与系统剪贴板同步（Windows 下 Neovim 内置 Win32 provider，无需额外工具）
-vim.opt.clipboard = "unnamedplus"
+-- 由 LazyVim Python extra 统一选择、安装并启用类型检查器，保留 Ruff。
+vim.g.lazyvim_python_lsp = "basedpyright"
 
--- wl-clipboard 只在 Linux/Wayland 上存在。
--- 在 Windows 上设置它会导致 y 复制报 E475 ('wl-copy' is not executable)，
--- p 粘贴报 "clipboard: provider returned invalid data"。
-if vim.fn.has("linux") == 1 then
+-- 保留 LazyVim 对本地 / SSH 的默认选择。仅在 Wayland 工具齐全时覆盖 provider。
+if
+  vim.fn.has("linux") == 1
+  and (vim.env.WAYLAND_DISPLAY or "") ~= ""
+  and vim.fn.executable("wl-copy") == 1
+  and vim.fn.executable("wl-paste") == 1
+then
   vim.g.clipboard = {
     name = "wl-clipboard",
     copy = {
@@ -28,6 +31,7 @@ end
 -- 由 tmux（需 set-clipboard on）→ tssh 一路带到本地系统剪贴板；
 -- 粘贴仍用 pbpaste（tssh 不回应 OSC52 查询，等待查询会卡住 1s+）。
 if vim.fn.has("mac") == 1 and (vim.env.TMUX ~= nil or vim.env.SSH_TTY ~= nil) then
+  vim.opt.clipboard = "unnamedplus"
   local osc52 = require("vim.ui.clipboard.osc52")
   vim.g.clipboard = {
     name = "OSC52",

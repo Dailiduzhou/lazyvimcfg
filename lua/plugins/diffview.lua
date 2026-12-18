@@ -6,7 +6,7 @@ return {
   -- 全局快捷键：随时唤出和关闭
   keys = {
     { "<leader>gd", "<cmd>DiffviewOpen<cr>", desc = "Diffview: 当前改动" },
-    { "<leader>gh", "<cmd>DiffviewFileHistory %<cr>", desc = "Diffview: 当前文件历史" },
+    { "<leader>gH", "<cmd>DiffviewFileHistory %<cr>", desc = "Diffview: 当前文件历史" },
     { "<leader>gD", "<cmd>DiffviewClose<cr>", desc = "Diffview: 关闭视图" },
     { "<leader>gt", "<cmd>DiffviewToggleFiles<cr>", desc = "Diffview: 切换文件树显示" },
   },

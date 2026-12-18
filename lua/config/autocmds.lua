@@ -6,11 +6,25 @@
 --
 -- Or remove existing autocmds by their group name (which is prefixed with `lazyvim_` for the defaults)
 -- e.g. vim.api.nvim_del_augroup_by_name("lazyvim_wrap_spell")
--- 当光标停止移动或重新获得终端焦点时，检查文件是否在外部被修改
-vim.api.nvim_create_autocmd({ "FocusGained", "CursorHold", "CursorHoldI" }, {
-  command = "if mode() != 'c' | checktime | endif",
-  pattern = "*",
-})
+-- 0.13 起 autoread 原生监听文件变化。旧版本仅在停顿时检查当前文件，
+-- FocusGained / TermLeave / TermClose 由 LazyVim 统一处理。
+if vim.fn.has("nvim-0.13") == 0 then
+  vim.api.nvim_create_autocmd("CursorHold", {
+    group = vim.api.nvim_create_augroup("check_current_file", { clear = true }),
+    callback = function(ev)
+      local buf = ev.buf
+      local now = vim.uv.now()
+      if vim.bo[buf].buftype ~= "" or vim.api.nvim_buf_get_name(buf) == "" then
+        return
+      end
+      if vim.b[buf].last_checktime and now - vim.b[buf].last_checktime < 1000 then
+        return
+      end
+      vim.b[buf].last_checktime = now
+      vim.cmd.checktime(tostring(buf))
+    end,
+  })
+end
 
 -- 阻止 LSP 附加到 diffview/fugitive 等非真实文件缓冲区，
 -- 否则 gopls 会因 DocumentURI scheme 不是 file 而报 -32700。
