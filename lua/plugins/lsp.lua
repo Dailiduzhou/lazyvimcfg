@@ -3,6 +3,15 @@ return {
   opts = {
     servers = {
       marksman = require("config.marksman"),
+      vtsls = {
+        settings = {
+          typescript = {
+            tsserver = {
+              maxTsServerMemory = 8192,
+            },
+          },
+        },
+      },
       basedpyright = {
         settings = {
           basedpyright = {
